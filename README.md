@@ -9,8 +9,8 @@ reproducible Monte Carlo results.
 
 **Live demo:** https://zahersayed4-cmyk.github.io/SensorFusion-Lab/
 (verified loading, simulation running). Or run it locally in under five
-minutes — see "Run it" below. CI passed on the publishing pull request
-(2/2 checks); the main-branch run is being verified.
+minutes — see "Run it" below. CI runs on every push to main (tests, Monte Carlo,
+results-table check).
 
 ![Illustrative diagram of SensorFusion Lab, crowded scenario (generated, not a browser screenshot)](docs/screenshot.svg)
 
@@ -177,9 +177,8 @@ node tests/run-tests.js       # 17 tests (Node 18+)
 node scripts/montecarlo.js    # regenerate docs/results.md
 ```
 
-Clone to demo/tests/table: under five minutes. CI (GitHub Actions,
-pinned action and Node versions) is configured to run tests + Monte Carlo
-and diff the results table on push — **not yet run**, pending first push.
+Clone to demo/tests/table: under five minutes. CI (GitHub Actions) runs the tests, Monte Carlo and a
+results-table freshness check on every push.
 
 ## Code structure
 
@@ -192,7 +191,7 @@ tests/run-tests.js    17 tests incl. NEES/clean-false/retrodiction gates
 scripts/montecarlo.js Seeded Monte Carlo + sensitivity -> docs/results.md
 scripts/snapshot-svg.js Illustrative diagram generator
 docs/results.md       Generated results tables
-.github/workflows/    CI (configured, not yet run)
+.github/workflows/    CI (runs on every push)
 LICENSE, package.json MIT, npm scripts
 ```
 
