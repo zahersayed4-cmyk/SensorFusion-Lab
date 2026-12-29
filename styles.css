@@ -1,0 +1,109 @@
+:root {
+  --bg: #101214;
+  --panel: #171a1d;
+  --panel-2: #1e2226;
+  --text: #e8e6e1;
+  --muted: #a7a49c;
+  --accent: #c0392b;
+  --accent-soft: #e0655a;
+  --radar: #e0a458;
+  --camera: #4fb286;
+  --truth: #f2f0ea;
+  --border: #2a2f34;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.5;
+}
+header, main, footer { max-width: 1080px; margin: 0 auto; padding: 0 16px; }
+header { padding-top: 28px; }
+h1 { font-size: clamp(1.7rem, 4vw, 2.4rem); margin: 0 0 6px; letter-spacing: -0.01em; }
+.subtitle { color: var(--muted); margin: 0 0 20px; max-width: 46rem; }
+.stage {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px;
+}
+canvas#scene {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1000 / 640;
+  background: #0c0e10;
+  border-radius: 8px;
+}
+.legend, .sensor-status {
+  display: flex; flex-wrap: wrap; gap: 8px 18px;
+  padding-top: 10px; font-size: 0.85rem; color: var(--muted);
+}
+.sw {
+  display: inline-block; width: 11px; height: 11px; border-radius: 50%;
+  margin-right: 6px; vertical-align: -1px;
+}
+.sw.truth { background: var(--truth); }
+.sw.radar { background: var(--radar); border-radius: 2px; }
+.sw.camera { background: var(--camera); }
+.sw.track { background: var(--accent-soft); }
+.sw.ellipse { background: transparent; border: 1.5px solid var(--accent-soft); }
+.pill {
+  border: 1px solid var(--border); border-radius: 999px;
+  padding: 2px 12px; background: var(--panel-2); color: var(--text);
+}
+.pill.ok { border-color: #2e5c46; }
+.pill.bad { border-color: var(--accent); color: var(--accent-soft); }
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  gap: 10px; margin: 14px 0;
+}
+.metric {
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: 12px; padding: 12px;
+  display: flex; flex-direction: column; gap: 2px;
+}
+.metric .value { font-size: 1.35rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.metric .label { font-size: 0.78rem; color: var(--muted); }
+.controls {
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: 14px; padding: 14px;
+  display: flex; flex-direction: column; gap: 14px;
+}
+.controls .row { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: end; }
+.controls label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: var(--muted); }
+.controls .toggles label { flex-direction: row; align-items: center; gap: 6px; color: var(--text); }
+select, input[type="number"] {
+  background: var(--panel-2); color: var(--text);
+  border: 1px solid var(--border); border-radius: 8px;
+  padding: 9px 10px; font-size: 0.95rem; min-height: 42px;
+}
+input[type="number"] { width: 96px; }
+input[type="range"] { width: 150px; accent-color: var(--accent); min-height: 32px; }
+input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
+button {
+  background: var(--accent); color: #fff; border: 0; border-radius: 8px;
+  padding: 10px 22px; font-size: 0.95rem; font-weight: 600;
+  min-height: 44px; cursor: pointer;
+}
+button:hover { background: #a93226; }
+button:focus-visible, select:focus-visible, input:focus-visible {
+  outline: 2px solid var(--accent-soft); outline-offset: 2px;
+}
+#ctl-reset { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
+.notes { margin: 26px 0 8px; max-width: 52rem; }
+.notes h2 { font-size: 1.15rem; margin: 0 0 8px; }
+.notes p { color: var(--muted); }
+.notes .honest { border-left: 3px solid var(--accent); padding-left: 12px; }
+a { color: var(--accent-soft); }
+footer { color: var(--muted); font-size: 0.85rem; padding: 18px 16px 30px; }
+@media (max-width: 560px) {
+  header { padding-top: 18px; }
+  .stage { padding: 8px; }
+  input[type="range"] { width: 128px; }
+  .controls .row { gap: 10px 14px; }
+  .metric .value { font-size: 1.15rem; }
+}
