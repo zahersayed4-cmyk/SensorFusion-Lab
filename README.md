@@ -7,11 +7,10 @@ delayed measurements, and explicit time-based track management — measured
 against radar-only and camera-only baselines running the same code, with
 reproducible Monte Carlo results.
 
-**Live demo: pending verification.** This repository is published, but the
-Pages site and live link are not yet enabled and verified, so no live link
-is claimed here yet. Run it locally in under five minutes — see
-"Run it" below. CI is configured but has **not yet run**; it will only be
-called green after the first push actually passes.
+**Live demo:** https://zahersayed4-cmyk.github.io/SensorFusion-Lab/
+(verified loading, simulation running). Or run it locally in under five
+minutes — see "Run it" below. CI passed on the publishing pull request
+(2/2 checks); the main-branch run is being verified.
 
 ![Illustrative diagram of SensorFusion Lab, crowded scenario (generated, not a browser screenshot)](docs/screenshot.svg)
 
