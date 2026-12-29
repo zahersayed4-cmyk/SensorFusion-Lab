@@ -811,8 +811,170 @@
     return k - 1;
   }
 
+  // Metrics sampled at fixed 2 Hz (radar scans) for every tracker, so the
+  // fused tracker's higher scan rate cannot weight its scores differently.
+  // Track-to-truth matching is one-to-one (greedy by ascending distance,
+  // 60 m cutoff): one truth can never credit two tracks. GOSPA (c=60 m,
+  // p=2, alpha=2) penalises localisation, false tracks and missed targets
+  // in one number; identity switches and track purity price association
+  // errors directly. A "false track" is a confirmed track matched to no
+  // truth at a sample; a "duplicate" is a second confirmed track near an
+  // already-matched truth, which one-to-one matching counts as false.
+  function accumulateMetrics(sim) {
+    if (sim.time < 8) return; // warm-up excluded (stated beside headline numbers)
+    const m = sim.metrics;
+    const alive = sim.targets.filter(t => t.alive);
+    const CUTOFF = 60;
+    const score = (tracker, kind) => {
+      const confirmed = tracker.tracks.filter(tr => tr.confirmed);
+      const pairs = [];
+      confirmed.forEach((tr, ti) => {
+        alive.forEach((tg, gi) => {
+          const dx = tr.state[0] - tg.x, dy = tr.state[1] - tg.y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 <= CUTOFF * CUTOFF) pairs.push({ ti, gi, d2 });
+        });
+      });
+      pairs.sort((a, b) => a.d2 - b.d2);
+      const usedT = new Set(), usedG = new Set(), matches = [];
+      for (const pr of pairs) {
+        if (usedT.has(pr.ti) || usedG.has(pr.gi)) continue;
+        usedT.add(pr.ti); usedG.add(pr.gi); matches.push(pr);
+      }
+      let gospaSq = 0;
+      for (const pr of matches) {
+        const tr = confirmed[pr.ti], tg = alive[pr.gi];
+        gospaSq += pr.d2;
+        if (kind === 'fusion') {
+          m.errSqSum += pr.d2; m.errCount++;
+          const Pinv = invert4(tr.P);
+          if (Pinv) {
+            const e = [tr.state[0] - tg.x, tr.state[1] - tg.y,
+                       tr.state[2] - tg.vx, tr.state[3] - tg.vy];
+            let nees = 0;
+            for (let i = 0; i < 4; i++)
+              for (let j = 0; j < 4; j++) nees += e[i] * Pinv[i][j] * e[j];
+            if (isFinite(nees) && nees < 1e6) { m.neesSum += nees; m.neesCount++; m.neesValues.push(nees); }
+          }
+          const idn = m.identity;
+          if (idn.last[tr.id] !== undefined && idn.last[tr.id] !== tg.id) idn.switches++;
+          idn.last[tr.id] = tg.id;
+          idn.counts[tr.id] = idn.counts[tr.id] || {};
+          idn.counts[tr.id][tg.id] = (idn.counts[tr.id][tg.id] || 0) + 1;
+          idn.matched++;
+        } else if (kind === 'radar') {
+          m.baseErrSqSum += pr.d2; m.baseErrCount++;
+        } else {
+          m.camErrSqSum += pr.d2; m.camErrCount++;
+        }
+      }
+      const falseCount = confirmed.length - matches.length;
+      const missedCount = alive.length - matches.length;
+      gospaSq += (CUTOFF * CUTOFF / 2) * (falseCount + missedCount);
+      if (kind === 'fusion') {
+        m.gospaSqSum += gospaSq; m.gospaCount++;
+        m.falseTrackScans += falseCount;
+        m.confirmedTrackScans += confirmed.length;
+      } else if (kind === 'radar') m.baseGospaSqSum += gospaSq;
+      else m.camGospaSqSum += gospaSq;
+      return matches.length;
+    };
+    score(sim.baseline, 'radar');
+    score(sim.cameraBaseline, 'camera');
+    const matched = score(sim.fusion, 'fusion');
+    if (alive.length > 0) {
+      m.continuitySum += Math.min(1, matched / alive.length);
+      m.continuityCount++;
+    }
+  }
+
+  function summarise(sim) {
+    const m = sim.metrics;
+    const rmse = m.errCount ? Math.sqrt(m.errSqSum / m.errCount) : null;
+    const baseRmse = m.baseErrCount ? Math.sqrt(m.baseErrSqSum / m.baseErrCount) : null;
+    return {
+      time: sim.time,
+      rmse,
+      baselineRmse: baseRmse,
+      improvementPct: (rmse !== null && baseRmse)
+        ? 100 * (1 - rmse / baseRmse) : null,
+      meanNees: m.neesCount ? m.neesSum / m.neesCount : null,
+      medianNees: m.neesValues.length
+        ? m.neesValues.slice().sort((a, b) => a - b)[Math.floor(m.neesValues.length / 2)]
+        : null,
+      p90Nees: m.neesValues.length
+        ? m.neesValues.slice().sort((a, b) => a - b)[Math.floor(m.neesValues.length * 0.9)]
+        : null,
+      meanNis: sim.fusion.stats.nisCount
+        ? sim.fusion.stats.nisSum / sim.fusion.stats.nisCount : null,
+      continuity: m.continuityCount ? m.continuitySum / m.continuityCount : null,
+      falseTrackRate: m.confirmedTrackScans
+        ? m.falseTrackScans / m.confirmedTrackScans : 0,
+      cameraRmse: m.camErrCount ? Math.sqrt(m.camErrSqSum / m.camErrCount) : null,
+      gospa: m.gospaCount ? Math.sqrt(m.gospaSqSum / m.gospaCount) : null,
+      baselineGospa: m.gospaCount ? Math.sqrt(m.baseGospaSqSum / m.gospaCount) : null,
+      cameraGospa: m.gospaCount ? Math.sqrt(m.camGospaSqSum / m.gospaCount) : null,
+      identitySwitches: m.identity.switches,
+      trackPurity: (() => {
+        let dom = 0;
+        for (const id in m.identity.counts)
+          dom += Math.max.apply(null, Object.values(m.identity.counts[id]));
+        return m.identity.matched ? dom / m.identity.matched : null;
+      })(),
+      confirmedTracks: sim.fusion.tracks.filter(t => t.confirmed).length,
+      tentativeTracks: sim.fusion.tracks.filter(t => !t.confirmed).length,
+      deletedTracks: sim.fusion.stats.deleted,
+      avgStepMs: m.steps ? m.processMs / m.steps : 0
+    };
+  }
+
+  function snapshot(sim) {
+    return {
+      time: sim.time,
+      targets: sim.targets.filter(t => t.alive)
+        .map(t => ({ id: t.id, x: t.x, y: t.y, vx: t.vx, vy: t.vy })),
+      measurements: sim.lastMeasurements.map(m => ({
+        x: m.z[0], y: m.z[1], sensor: m.sensor, clutter: m.truthId === null
+      })),
+      tracks: sim.fusion.tracks.map(tr => ({
+        id: tr.id, x: tr.state[0], y: tr.state[1],
+        vx: tr.state[2], vy: tr.state[3],
+        confirmed: tr.confirmed, hits: tr.hits, misses: tr.misses,
+        lastSensor: tr.lastSensor,
+        // 2-sigma position ellipse from the covariance block.
+        ellipse: ellipseFromCov(tr.P),
+        history: tr.history.slice()
+      })),
+      sensorStatus: Object.assign({}, sim.sensorStatus),
+      occlusion: sim.scenario.occlusion,
+      summary: summarise(sim)
+    };
+  }
+
+  function ellipseFromCov(P) {
+    const a = P[0][0], b = P[0][1], c = P[1][1];
+    const trace = a + c;
+    const det = a * c - b * b;
+    const disc = Math.sqrt(Math.max(0, trace * trace / 4 - det));
+    const l1 = trace / 2 + disc, l2 = Math.max(0, trace / 2 - disc);
+    const angle = 0.5 * Math.atan2(2 * b, a - c);
+    return { rx: 2 * Math.sqrt(Math.max(0, l1)), ry: 2 * Math.sqrt(l2), angle };
+  }
+
+  // Headless run used by Monte Carlo and tests: fixed 20 Hz truth step.
+  function runHeadless(userOpts, durationSec) {
+    const sim = createSimulation(userOpts);
+    const dt = 0.05;
+    const steps = Math.round((durationSec || 40) / dt);
+    for (let i = 0; i < steps; i++) sim.step(dt);
+    return { summary: summarise(sim), sim };
+  }
+
   const api = {
-    WORLD, SCENARIOS, DEFAULTS, mulberry32, makeGaussian, kalmanPredict, kalmanUpdate, mahalanobis2, hungarian, createTracker, createSimulation
+    WORLD, SCENARIOS, DEFAULTS,
+    mulberry32, makeGaussian,
+    kalmanPredict, kalmanUpdate, mahalanobis2, hungarian,
+    createTracker, createSimulation, runHeadless, summarise
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   global.SensorFusion = api;
