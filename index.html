@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SensorFusion Lab — radar + camera multi-target tracking</title>
+<meta name="description" content="Interactive simulation of asynchronous radar/camera sensor fusion: Kalman filtering, Mahalanobis gating, data association and track management, with a radar-only baseline and reproducible Monte Carlo results.">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <h1>SensorFusion Lab</h1>
+  <p class="subtitle">Asynchronous radar + camera fusion for multi-target tracking — IMM Kalman filters, Hungarian data association, explicit track management.</p>
+</header>
+
+<main>
+  <section class="stage" aria-label="Simulation scene">
+    <canvas id="scene" width="1000" height="640"></canvas>
+    <div class="legend" aria-label="Legend">
+      <span><i class="sw truth"></i>Ground truth</span>
+      <span><i class="sw radar"></i>Radar 2 Hz</span>
+      <span><i class="sw camera"></i>Camera-derived position 5 Hz</span>
+      <span><i class="sw track"></i>Fused track</span>
+      <span><i class="sw ellipse"></i>2σ uncertainty</span>
+    </div>
+    <div class="sensor-status">
+      <span id="status-radar" class="pill ok">Radar OK</span>
+      <span id="status-camera" class="pill ok">Camera OK</span>
+      <span id="clock" class="pill">t = 0.0 s</span>
+    </div>
+  </section>
+
+  <section class="metrics" aria-label="Live metrics">
+    <div class="metric"><span class="value" id="m-rmse">–</span><span class="label">Fused RMSE (m)</span></div>
+    <div class="metric"><span class="value" id="m-base">–</span><span class="label">Radar-only RMSE (m)</span></div>
+    <div class="metric"><span class="value" id="m-improve">–</span><span class="label">Fusion gain</span></div>
+    <div class="metric"><span class="value" id="m-tracks">–</span><span class="label">Confirmed tracks</span></div>
+    <div class="metric"><span class="value" id="m-cont">–</span><span class="label">Continuity</span></div>
+    <div class="metric"><span class="value" id="m-false">–</span><span class="label">False-track rate</span></div>
+    <div class="metric"><span class="value" id="m-nis">–</span><span class="label">Mean NIS (ideal 2)</span></div>
+    <div class="metric"><span class="value" id="m-step">–</span><span class="label">Step time (ms)</span></div>
+  </section>
+
+  <section class="controls" aria-label="Controls">
+    <div class="row">
+      <label>Scenario
+        <select id="ctl-scenario">
+          <option value="crossing">Crossing targets</option>
+          <option value="crowded">Crowded airspace</option>
+          <option value="dropout">Sensor dropout + occlusion</option>
+        </select>
+      </label>
+      <label>Seed
+        <input id="ctl-seed" type="number" value="42" min="1" max="999999">
+      </label>
+      <button id="ctl-play" type="button">Pause</button>
+      <button id="ctl-reset" type="button">Reset</button>
+    </div>
+    <div class="row sliders">
+      <label>Noise ×<span id="v-noise">1.0</span>
+        <input id="ctl-noise" type="range" min="0.3" max="3" step="0.1" value="1">
+      </label>
+      <label>Dropout <span id="v-dropout">8%</span>
+        <input id="ctl-dropout" type="range" min="0" max="0.6" step="0.02" value="0.08">
+      </label>
+      <label>Clutter <span id="v-clutter">1.2</span>/scan
+        <input id="ctl-clutter" type="range" min="0" max="6" step="0.2" value="1.2">
+      </label>
+      <label>Camera delay <span id="v-delay">0</span> s
+        <input id="ctl-delay" type="range" min="0" max="1.5" step="0.1" value="0">
+      </label>
+      <label>Speed ×<span id="v-speed">1</span>
+        <input id="ctl-speed" type="range" min="0.25" max="3" step="0.25" value="1">
+      </label>
+    </div>
+    <div class="row toggles">
+      <label><input type="checkbox" id="tgl-truth" checked> Truth</label>
+      <label><input type="checkbox" id="tgl-meas" checked> Measurements</label>
+      <label><input type="checkbox" id="tgl-ellipse" checked> Uncertainty</label>
+      <label><input type="checkbox" id="tgl-trails" checked> Track trails</label>
+    </div>
+  </section>
+
+  <section class="notes">
+    <h2>What you are looking at</h2>
+    <p>Four to eight simulated targets cross a 1000 × 640 m area. A 2 Hz radar reports
+    range/bearing and a 5 Hz camera-derived Cartesian position sensor reports position, on unsynchronised clocks, with
+    missed detections, whole-sensor dropouts, occlusion and uniform clutter. Each fused
+    track is an interacting-multiple-model (IMM) Kalman filter; measurements are
+    associated by Mahalanobis gating with Hungarian optimal assignment, and tracks are
+    initiated, confirmed after 5 hits spanning at least 2 s, coasted through dropouts
+    and deleted by explicit time-based rules. Radar-only and camera-only trackers run
+    in parallel on the same data as the baseline, so
+    the fusion gain above is measured, not claimed.</p>
+    <p class="honest">Simulation only. This is a personal student project built on my own
+    initiative beside my studies at Linköping University. It is not affiliated with Saab,
+    uses no real sensor data, and makes no claim about real-world performance.
+    Algorithms, maths, failure cases and reproducible Monte Carlo results are in the
+    <a href="https://github.com/zahersayed4-cmyk/SensorFusion-Lab">README on GitHub</a> (publication pending).</p>
+  </section>
+</main>
+
+<footer>
+  <p>SensorFusion Lab · Zaher Alsayed Ahmad · <a href="https://github.com/zahersayed4-cmyk/SensorFusion-Lab">Source on GitHub (publication pending)</a></p>
+</footer>
+
+<script src="src/sim.js"></script>
+<script src="src/app.js"></script>
+</body>
+</html>
