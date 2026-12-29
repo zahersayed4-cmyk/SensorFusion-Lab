@@ -1,0 +1,13 @@
+{
+  "name": "sensorfusion-lab",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Asynchronous radar + camera-derived position sensor fusion simulation with IMM filtering, Hungarian association, baselines and reproducible Monte Carlo evaluation.",
+  "license": "MIT",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "test": "node tests/run-tests.js",
+    "montecarlo": "node scripts/montecarlo.js",
+    "snapshot": "node scripts/snapshot-svg.js"
+  }
+}
