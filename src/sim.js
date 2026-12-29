@@ -268,6 +268,328 @@
     cameraSigmaY: 5.5       // m (anisotropic: worse in depth axis)
   };
 
+  // -------------------------------------------------------------- tracker
+  function createTrack(id, z, R, time, sensor) {
+    return {
+      id,
+      state: [z[0], z[1], 0, 0],
+      P: [
+        [R[0][0] + 25, R[0][1], 0, 0],
+        [R[1][0], R[1][1] + 25, 0, 0],
+        [0, 0, 900, 0],   // velocity unknown: sigma 30 m/s
+        [0, 0, 0, 900]
+      ],
+      time,
+      models: null, // filled below: IMM model bank
+      hits: 1,
+      misses: 0,
+      lastHitTime: time,
+      confirmed: false,
+      bornAt: time,
+      lastSensor: sensor,
+      history: [{ x: z[0], y: z[1], t: time }]
+    };
+  }
+
+  function initModels(track) {
+    track.models = [0, 1].map(() => ({
+      state: track.state.slice(),
+      P: track.P.map(r => r.slice()),
+      mu: 0.5
+    }));
+    return track;
+  }
+
+  // Combine IMM models into track.state / track.P (moment matching).
+  function combineModels(track) {
+    const x = [0, 0, 0, 0];
+    for (const m of track.models)
+      for (let i = 0; i < 4; i++) x[i] += m.mu * m.state[i];
+    const P = [[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]];
+    for (const m of track.models) {
+      const d = m.state.map((v, i) => v - x[i]);
+      for (let i = 0; i < 4; i++)
+        for (let j = 0; j < 4; j++)
+          P[i][j] += m.mu * (m.P[i][j] + d[i] * d[j]);
+    }
+    track.state = x; track.P = P;
+  }
+
+  function cloneTracks(tracks) {
+    return tracks.map(tr => Object.assign({}, tr, {
+      state: tr.state.slice(),
+      P: tr.P.map(r => r.slice()),
+      models: tr.models ? tr.models.map(m => ({
+        state: m.state.slice(), P: m.P.map(r => r.slice()), mu: m.mu
+      })) : null,
+      history: tr.history.slice()
+    }));
+  }
+
+  // Hungarian assignment (O(n^3), potentials form) for a square cost matrix.
+  // Returns assignment[row] = col.
+  function hungarian(cost) {
+    const n = cost.length;
+    if (n === 0) return [];
+    const u = new Array(n + 1).fill(0), v = new Array(n + 1).fill(0);
+    const p = new Array(n + 1).fill(0), way = new Array(n + 1).fill(0);
+    for (let i = 1; i <= n; i++) {
+      p[0] = i;
+      let j0 = 0;
+      const minv = new Array(n + 1).fill(Infinity);
+      const used = new Array(n + 1).fill(false);
+      do {
+        used[j0] = true;
+        const i0 = p[j0];
+        let delta = Infinity, j1 = -1;
+        for (let j = 1; j <= n; j++) {
+          if (used[j]) continue;
+          const cur = cost[i0 - 1][j - 1] - u[i0] - v[j];
+          if (cur < minv[j]) { minv[j] = cur; way[j] = j0; }
+          if (minv[j] < delta) { delta = minv[j]; j1 = j; }
+        }
+        for (let j = 0; j <= n; j++) {
+          if (used[j]) { u[p[j]] += delta; v[j] -= delta; }
+          else minv[j] -= delta;
+        }
+        j0 = j1;
+      } while (p[j0] !== 0);
+      do {
+        const j1 = way[j0];
+        p[j0] = p[j1];
+        j0 = j1;
+      } while (j0);
+    }
+    const assignment = new Array(n).fill(-1);
+    for (let j = 1; j <= n; j++) if (p[j] > 0) assignment[p[j] - 1] = j - 1;
+    return assignment;
+  }
+
+  function predictTrackTo(track, time, opts) {
+    const dt = time - track.time;
+    if (dt <= 0) return;
+    if (!track.models) initModels(track);
+    if (!opts.useImm) {
+      const r = kalmanPredict(track.state, track.P, dt, opts.processNoise);
+      track.state = r.state; track.P = r.P; track.time = time;
+      for (const m of track.models) { m.state = r.state.slice(); m.P = r.P.map(x => x.slice()); }
+      return;
+    }
+    // IMM mixing: transition matrix [[stay, 1-stay],[1-stay, stay]].
+    const stay = opts.immStayProb, sw = 1 - stay;
+    const mu = track.models.map(m => m.mu);
+    const cbar = [stay * mu[0] + sw * mu[1], sw * mu[0] + stay * mu[1]];
+    const mix = [
+      [stay * mu[0] / cbar[0], sw * mu[1] / cbar[0]],
+      [sw * mu[0] / cbar[1], stay * mu[1] / cbar[1]]
+    ];
+    const qs = [opts.immQLow, opts.immQHigh];
+    const mixed = track.models.map((m, j) => {
+      const x = [0, 0, 0, 0];
+      for (let i = 0; i < 2; i++)
+        for (let k = 0; k < 4; k++) x[k] += mix[j][i] * track.models[i].state[k];
+      const P = [[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]];
+      for (let i = 0; i < 2; i++) {
+        const d = track.models[i].state.map((val, k) => val - x[k]);
+        for (let a = 0; a < 4; a++)
+          for (let b = 0; b < 4; b++)
+            P[a][b] += mix[j][i] * (track.models[i].P[a][b] + d[a] * d[b]);
+      }
+      return { state: x, P, mu: cbar[j] };
+    });
+    track.models = mixed.map((m, j) => {
+      const r = kalmanPredict(m.state, m.P, dt, qs[j]);
+      return { state: r.state, P: r.P, mu: m.mu };
+    });
+    track.time = time;
+    combineModels(track);
+  }
+
+  // IMM update with one position measurement; returns combined NIS.
+  function immUpdate(track, z, R, opts) {
+    if (!opts.useImm) {
+      const upd = kalmanUpdate(track.state, track.P, z, R);
+      if (!upd) return null;
+      track.state = upd.state; track.P = upd.P;
+      for (const m of track.models) { m.state = upd.state.slice(); m.P = upd.P.map(x => x.slice()); }
+      return upd.nis;
+    }
+    const results = track.models.map(m => kalmanUpdate(m.state, m.P, z, R));
+    if (results.some(r => !r)) return null;
+    // Model likelihoods include the 1/sqrt(det S) normalisation: without
+    // it the high-q model, whose innovation covariance is larger, would
+    // win on NIS alone even when it explains the data no better.
+    const likes = results.map(r => {
+      const detS = r.S[0][0] * r.S[1][1] - r.S[0][1] * r.S[1][0];
+      return Math.exp(-0.5 * r.nis) / Math.sqrt(Math.max(detS, 1e-12));
+    });
+    let norm = 0;
+    track.models.forEach((m, j) => { m.mu *= likes[j]; norm += m.mu; });
+    if (norm <= 0 || !isFinite(norm)) {
+      track.models.forEach(m => { m.mu = 0.5; });
+    } else {
+      track.models.forEach(m => { m.mu /= norm; });
+    }
+    track.models.forEach((m, j) => { m.state = results[j].state; m.P = results[j].P; });
+    const nis = results.reduce((acc, r, j) => acc + track.models[j].mu * r.nis, 0);
+    combineModels(track);
+    return nis;
+  }
+
+  /*
+   * One tracker instance. `sensors` lists which sensor names it consumes,
+   * which is how the radar-only baseline reuses exactly the same code.
+   */
+  function createTracker(opts, sensors) {
+    const tracker = {
+      opts,
+      sensors,
+      tracks: [],
+      nextId: 1,
+      stats: { initiated: 0, confirmed: 0, deleted: 0, nisSum: 0, nisCount: 0 },
+      log: [], // {time, measurements, snapshot} for retrodiction replay
+      processScan(measurements, scanTime) {
+        // Out-of-sequence (delayed) scan: roll back to the snapshot taken
+        // before the first scan after the measurement timestamp, insert
+        // this scan at its true time, then re-filter the buffered scans.
+        const measTime = measurements.length
+          ? Math.min.apply(null, measurements.map(m => m.t)) : scanTime;
+        // 0.25 s threshold: below one radar period, treating a scan as
+        // current costs less error than a rollback; above it, updating at
+        // the wrong time would corrupt velocity and NIS.
+        if (measurements.length && scanTime - measTime > 0.25 && this.log.length) {
+          const idx = this.log.findIndex(e => e.time > measTime + 1e-9);
+          if (idx >= 0) {
+            const later = this.log.slice(idx);
+            const snap = this.log[idx].snapshot;
+            this.tracks = cloneTracks(snap.tracks);
+            this.nextId = snap.nextId;
+            this.stats = Object.assign({}, snap.stats);
+            this.log = this.log.slice(0, idx);
+            this.processScanInternal(measurements, measTime);
+            for (const e of later) this.processScanInternal(e.measurements, e.time);
+            return;
+          }
+        }
+        this.processScanInternal(measurements, scanTime);
+      },
+      processScanInternal(measurements, scanTime) {
+        const o = this.opts;
+        if (o.cameraDelay > 0) this.log.push({
+          time: scanTime,
+          measurements,
+          snapshot: {
+            tracks: cloneTracks(this.tracks),
+            nextId: this.nextId,
+            stats: Object.assign({}, this.stats)
+          }
+        });
+        // Keep a 6 s retrodiction buffer: bounds memory and replay cost,
+        // and caps supported delay at 6 s — a later scan is applied at
+        // arrival time instead of rolled back (documented limit).
+        while (this.log.length > 2 && scanTime - this.log[0].time > 6) this.log.shift();
+
+        for (const tr of this.tracks) predictTrackTo(tr, scanTime, o);
+
+        // Gated cost matrix, Hungarian optimal assignment. Dummy
+        // rows/columns are priced exactly at the gate, so leaving a track
+        // or measurement unmatched costs the same as the worst admissible
+        // pairing: the optimiser only pairs when pairing is genuinely
+        // cheaper than declaring a miss / new track. Hungarian (global
+        // optimum) replaces greedy NN, which can steal a measurement from
+        // a track that has no alternative; JPDA/MHT would price the
+        // ambiguity itself and remain future work.
+        const T = this.tracks.length, M = measurements.length;
+        const usedT = new Set(), usedM = new Set();
+        if (T > 0 && M > 0) {
+          const N = T + M, BIG = 1e9;
+          const cost = Array.from({ length: N }, () => new Array(N).fill(BIG));
+          for (let ti = 0; ti < T; ti++) {
+            const tr = this.tracks[ti];
+            for (let mi = 0; mi < M; mi++) {
+              const d2 = mahalanobis2(tr.state, tr.P, measurements[mi].z, measurements[mi].R);
+              if (d2 <= o.gateChi2) cost[ti][mi] = d2;
+            }
+            for (let d = 0; d < T; d++) cost[ti][M + d] = o.gateChi2;
+          }
+          for (let d = 0; d < M; d++) {
+            for (let mi = 0; mi < M; mi++) cost[T + d][mi] = o.gateChi2;
+            for (let dd = 0; dd < T; dd++) cost[T + d][M + dd] = 0;
+          }
+          const assignment = hungarian(cost);
+          for (let ti = 0; ti < T; ti++) {
+            const mi = assignment[ti];
+            if (mi < 0 || mi >= M || cost[ti][mi] >= BIG) continue;
+            usedT.add(ti); usedM.add(mi);
+            const tr = this.tracks[ti];
+            const nis = immUpdate(tr, measurements[mi].z, measurements[mi].R, o);
+            if (nis !== null) { this.stats.nisSum += nis; this.stats.nisCount++; }
+            tr.hits++; tr.misses = 0; tr.lastSensor = measurements[mi].sensor;
+            tr.lastHitTime = scanTime;
+          }
+        }
+        // Time-based confirmation/deletion: identical rules in seconds for
+        // the fused tracker (7 scans/s) and the radar-only baseline (2/s),
+        // so scan rate cannot bias the comparison.
+        const survivors = [];
+        for (let ti = 0; ti < this.tracks.length; ti++) {
+          const tr = this.tracks[ti];
+          if (!usedT.has(ti)) tr.misses++;
+          if (!tr.confirmed && tr.hits >= o.confirmHits &&
+              scanTime - tr.bornAt >= o.confirmMinAgeSec) {
+            tr.confirmed = true; this.stats.confirmed++;
+          }
+          const sinceHit = scanTime - tr.lastHitTime;
+          const limit = tr.confirmed ? o.deleteConfirmedSec : o.deleteTentativeSec;
+          const outside = tr.state[0] < WORLD.minX || tr.state[0] > WORLD.maxX ||
+                          tr.state[1] < WORLD.minY || tr.state[1] > WORLD.maxY;
+          if (sinceHit > limit || outside) {
+            this.stats.deleted++; continue;
+          }
+          survivors.push(tr);
+        }
+        this.tracks = survivors;
+        // Initiate from unmatched measurements (inhibited near confirmed
+        // tracks so a gated-out detection cannot spawn a duplicate).
+        for (let mi = 0; mi < M; mi++) {
+          if (usedM.has(mi)) continue;
+          const m = measurements[mi];
+          // 25 m inhibition ~ 4x radar range sigma: closer than that, an
+          // unmatched detection is far more likely a gated-out hit of the
+          // confirmed track than a new target, and initiating would
+          // create the duplicate the metrics then count as false.
+          const nearConfirmed = this.tracks.some(tr => tr.confirmed &&
+            Math.hypot(tr.state[0] - m.z[0], tr.state[1] - m.z[1]) < 25);
+          if (nearConfirmed) continue;
+          const tr = initModels(createTrack(this.nextId++, m.z, m.R, scanTime, m.sensor));
+          this.tracks.push(tr);
+          this.stats.initiated++;
+        }
+        // Duplicate merge: confirmed tracks <15 m apart with similar
+        // velocity are one target tracked twice (e.g. re-acquired after
+        // occlusion while the coasted track survived); keep the older.
+        // The velocity condition protects genuinely crossing targets,
+        // which are close in position but not in velocity.
+        const merged = [];
+        for (const tr of this.tracks) {
+          const dup = tr.confirmed && merged.some(k => k.confirmed &&
+            Math.hypot(k.state[0] - tr.state[0], k.state[1] - tr.state[1]) < 15 &&
+            Math.hypot(k.state[2] - tr.state[2], k.state[3] - tr.state[3]) < 6);
+          if (dup) { this.stats.deleted++; continue; }
+          merged.push(tr);
+        }
+        this.tracks = merged;
+        for (const tr of this.tracks) {
+          if (tr.confirmed) {
+            tr.history.push({ x: tr.state[0], y: tr.state[1], t: scanTime });
+            if (tr.history.length > 240) tr.history.shift();
+          }
+        }
+      }
+    };
+    return tracker;
+  }
+
   // ----------------------------------------------------------- simulation
   function createSimulation(userOpts) {
     const opts = Object.assign({}, DEFAULTS, userOpts || {});
@@ -490,7 +812,7 @@
   }
 
   const api = {
-    WORLD, SCENARIOS, DEFAULTS, mulberry32, makeGaussian, kalmanPredict, kalmanUpdate, mahalanobis2, createSimulation
+    WORLD, SCENARIOS, DEFAULTS, mulberry32, makeGaussian, kalmanPredict, kalmanUpdate, mahalanobis2, hungarian, createTracker, createSimulation
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   global.SensorFusion = api;
