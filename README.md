@@ -18,8 +18,8 @@ minutes — see "Run it" below. CI passed on the publishing pull request
 > synthetic Gaussian sensors, co-located, perfectly registered unless a
 > condition says otherwise, hand-chosen parameters. This is a personal
 > student project, built on my own initiative beside my Media Technology
-> and AI studies at Linköping University. It is not affiliated with Saab
-> or any company, uses no real sensor data, contains no machine-learning
+> and AI studies at Linköping University. It is not affiliated with
+> any company and uses no real sensor data, contains no machine-learning
 > model, and makes no claim about real-world tracking performance,
 > clients, or revenue. Nothing in it is designed for weapon guidance or
 > targeting.
