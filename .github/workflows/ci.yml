@@ -1,0 +1,20 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-node@v4.1.0
+        with:
+          node-version: '20.18.0'
+      - name: Run tests
+        run: node tests/run-tests.js
+      - name: Run Monte Carlo (reproducibility check)
+        run: node scripts/montecarlo.js
+      - name: Verify committed results table is current
+        run: git diff --exit-code docs/results.md
